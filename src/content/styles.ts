@@ -5,10 +5,6 @@ export const COMMENTS_SHADOW_CSS = `
   :host([data-bw-enabled="true"][data-bw-view="ai"]) bili-comment-thread-renderer[data-bw-thread-role="normal"] {
     display: none !important;
   }
-  bili-comment-thread-renderer[data-bw-thread-role] {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 110px;
-  }
 
   .bw-switch-wrap {
     display: inline-flex;

@@ -15,6 +15,7 @@ import { showActionToast } from './toast';
 async function bootstrap(): Promise<void> {
   let blacklist: BlacklistMap = await getBlacklist();
   let settings: PluginSettings = await getSettings();
+  let skipNextStorageSync = 0;
 
   const scanner = new BiliCommentScanner({
     onToggleView: (view: CommentViewMode) => {
@@ -40,16 +41,20 @@ async function bootstrap(): Promise<void> {
     const displayName = author.uname || `UID ${author.mid}`;
 
     if (existing) {
-      // Optimistic synchronous update so UI reacts immediately
       const next = { ...blacklist };
       delete next[author.mid];
       blacklist = next;
-      scanner.setData(blacklist, settings);
+      scanner.applySingleAccountUpdate(author.mid, blacklist);
 
-      await removeFromBlacklist(author.mid);
+      skipNextStorageSync++;
+      const removed = await removeFromBlacklist(author.mid);
+      if (!removed && skipNextStorageSync > 0) {
+        skipNextStorageSync--;
+      }
       showActionToast({
         title: `已将「${displayName}」移出 AI 账号列表`,
         onUndo: async () => {
+          skipNextStorageSync++;
           const restored = await addToBlacklist({
             mid: existing.mid,
             uname: existing.uname,
@@ -57,13 +62,12 @@ async function bootstrap(): Promise<void> {
             source: existing.source,
           });
           blacklist = { ...blacklist, [existing.mid]: restored };
-          scanner.setData(blacklist, settings);
+          scanner.applySingleAccountUpdate(existing.mid, blacklist);
         },
       });
       return;
     }
 
-    // Optimistic synchronous update so UI reacts immediately
     const now = Date.now();
     blacklist = {
       ...blacklist,
@@ -75,8 +79,9 @@ async function bootstrap(): Promise<void> {
         updatedAt: now,
       },
     };
-    scanner.setData(blacklist, settings);
+    scanner.applySingleAccountUpdate(author.mid, blacklist);
 
+    skipNextStorageSync++;
     await addToBlacklist({
       mid: author.mid,
       uname: author.uname,
@@ -88,13 +93,23 @@ async function bootstrap(): Promise<void> {
         ? `已将楼中楼「${displayName}」加入黑名单（整楼跟随楼主，不会单独拆出）`
         : `已将「${displayName}」标记为 AI 账号（已移至「AI 账号」视图）`,
       onSaveReason: async (reason: string) => {
+        skipNextStorageSync++;
         await updateBlacklistReason(author.mid, reason);
+        const cur = blacklist[author.mid];
+        if (cur) {
+          blacklist = {
+            ...blacklist,
+            [author.mid]: { ...cur, reason: reason.trim() || undefined },
+          };
+          scanner.applySingleAccountUpdate(author.mid, blacklist);
+        }
       },
       onUndo: async () => {
         const next = { ...blacklist };
         delete next[author.mid];
         blacklist = next;
-        scanner.setData(blacklist, settings);
+        scanner.applySingleAccountUpdate(author.mid, blacklist);
+        skipNextStorageSync++;
         await removeFromBlacklist(author.mid);
       },
     });
@@ -105,6 +120,10 @@ async function bootstrap(): Promise<void> {
   onStorageChanged({
     onBlacklistChange: (nextBlacklist) => {
       blacklist = nextBlacklist;
+      if (skipNextStorageSync > 0) {
+        skipNextStorageSync--;
+        return;
+      }
       scanner.setData(blacklist, settings);
     },
     onSettingsChange: (nextSettings) => {
@@ -117,13 +136,12 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  // Handle SPA navigation on Bilibili
   let lastUrl = location.href;
   const checkUrlChange = () => {
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       scanner.setActiveView(settings.defaultView);
-      window.setTimeout(() => scanner.refreshNow(), 400);
+      window.setTimeout(() => scanner.invalidateAllAndRefresh(), 400);
       window.setTimeout(() => scanner.refreshNow(), 1200);
     }
   };

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Blackwall · B站评论AI分流",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 B 站评论区增加分流开关，一侧显示未标记账号评论，一侧显示已标记 AI 账号评论（楼中楼跟随楼主）。",
   "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": [

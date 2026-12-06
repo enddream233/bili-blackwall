@@ -13,6 +13,25 @@ export interface BiliDomCallbacks {
   onToggleAccount: (author: CommentAuthor) => void;
 }
 
+interface SwitchRefs {
+  wrap: HTMLDivElement;
+  normalBtn: HTMLButtonElement;
+  aiBtn: HTMLButtonElement;
+  normalCount: HTMLSpanElement;
+  aiCount: HTMLSpanElement;
+  pausedTag: HTMLButtonElement;
+  banner: HTMLDivElement;
+}
+
+interface CachedThreadState {
+  version: number;
+  opComment: HTMLElement;
+  opMid: string | null;
+  role: 'ai' | 'normal';
+  resolved: boolean;
+  replyEls: HTMLElement[];
+}
+
 const RESOLVE_EVENT = 'blackwall:resolve-meta';
 
 function ensureStyle(root: ShadowRoot | HTMLElement, id: string, css: string): void {
@@ -65,19 +84,7 @@ export function extractAuthorFromComment(
   commentEl: HTMLElement,
   isSubComment: boolean,
 ): CommentAuthor | null {
-  // 1. Ask MAIN-world component `.data` / `.__data` first (fast synchronous read, immune to lazy Shadow DOM)
-  if (commentEl.isConnected) {
-    commentEl.removeAttribute('data-bw-mid');
-    commentEl.removeAttribute('data-bw-uname');
-    commentEl.dispatchEvent(new CustomEvent(RESOLVE_EVENT, { bubbles: true, composed: true }));
-    const resolvedMid = commentEl.getAttribute('data-bw-mid');
-    if (resolvedMid && /^\d+$/.test(resolvedMid)) {
-      const resolvedUname = commentEl.getAttribute('data-bw-uname') ?? undefined;
-      return { mid: resolvedMid, uname: resolvedUname, isSubComment };
-    }
-  }
-
-  // 2. Fallback: extract from Shadow DOM links / attributes
+  // 1. Fast DOM-first extraction (zero cross-world event / attribute churn)
   const shadow = commentEl.shadowRoot;
   if (shadow) {
     const userInfo = shadow.querySelector<HTMLElement>('bili-comment-user-info');
@@ -117,6 +124,18 @@ export function extractAuthorFromComment(
       }
       const inside = extractMidFromSubtree(container);
       if (inside) return { mid: inside.mid, isSubComment };
+    }
+  }
+
+  // 2. Fallback: ask MAIN-world component `.data` / `.__data`
+  if (commentEl.isConnected) {
+    commentEl.removeAttribute('data-bw-mid');
+    commentEl.removeAttribute('data-bw-uname');
+    commentEl.dispatchEvent(new CustomEvent(RESOLVE_EVENT, { bubbles: true, composed: true }));
+    const resolvedMid = commentEl.getAttribute('data-bw-mid');
+    if (resolvedMid && /^\d+$/.test(resolvedMid)) {
+      const resolvedUname = commentEl.getAttribute('data-bw-uname') ?? undefined;
+      return { mid: resolvedMid, uname: resolvedUname, isSubComment };
     }
   }
 
@@ -260,6 +279,46 @@ function updateCommentActionButton(
   if (btn.title !== nextTitle) btn.title = nextTitle;
 }
 
+const switchRefsMap = new WeakMap<HTMLElement, SwitchRefs>();
+
+function updateSwitchRefs(
+  refs: SwitchRefs,
+  stats: { normalThreads: number; aiThreads: number },
+  activeView: CommentViewMode,
+  enabled: boolean,
+): void {
+  const normalActive = enabled && activeView === 'normal' ? 'true' : 'false';
+  const aiActive = enabled && activeView === 'ai' ? 'true' : 'false';
+
+  if (refs.normalBtn.dataset.active !== normalActive) {
+    refs.normalBtn.dataset.active = normalActive;
+    refs.normalBtn.setAttribute('aria-selected', normalActive);
+  }
+  if (refs.aiBtn.dataset.active !== aiActive) {
+    refs.aiBtn.dataset.active = aiActive;
+    refs.aiBtn.setAttribute('aria-selected', aiActive);
+  }
+  const normalStr = String(stats.normalThreads);
+  const aiStr = String(stats.aiThreads);
+  if (refs.normalCount.textContent !== normalStr) refs.normalCount.textContent = normalStr;
+  if (refs.aiCount.textContent !== aiStr) refs.aiCount.textContent = aiStr;
+  if (refs.pausedTag.hidden !== enabled) refs.pausedTag.hidden = enabled;
+
+  const total = stats.normalThreads + stats.aiThreads;
+  let bannerText = '';
+  if (enabled && total > 0) {
+    if (activeView === 'ai' && stats.aiThreads === 0) {
+      bannerText = `当前已加载的 ${total} 条主评论中，暂无已标记的 AI 账号（可向下滚动加载更多，或切回「未标记」）`;
+    } else if (activeView === 'normal' && stats.normalThreads === 0) {
+      bannerText = `当前已加载的 ${total} 条主评论均已标记为 AI 账号，可切换至「AI 账号」查看`;
+    }
+  }
+
+  const nextVisible = bannerText ? 'true' : 'false';
+  if (refs.banner.dataset.visible !== nextVisible) refs.banner.dataset.visible = nextVisible;
+  if (refs.banner.textContent !== bannerText) refs.banner.textContent = bannerText;
+}
+
 function ensureSwitchUI(
   biliComments: HTMLElement,
   stats: { normalThreads: number; aiThreads: number },
@@ -267,6 +326,12 @@ function ensureSwitchUI(
   enabled: boolean,
   callbacks: BiliDomCallbacks,
 ): void {
+  const existing = switchRefsMap.get(biliComments);
+  if (existing && existing.wrap.isConnected && existing.banner.isConnected) {
+    updateSwitchRefs(existing, stats, activeView, enabled);
+    return;
+  }
+
   const commentsShadow = biliComments.shadowRoot;
   if (!commentsShadow) return;
 
@@ -342,29 +407,6 @@ function ensureSwitchUI(
     }
   }
 
-  const normalBtn = wrap.querySelector<HTMLButtonElement>('.bw-seg-btn[data-view="normal"]');
-  const aiBtn = wrap.querySelector<HTMLButtonElement>('.bw-seg-btn[data-view="ai"]');
-  const normalCount = wrap.querySelector<HTMLSpanElement>('[data-count="normal"]');
-  const aiCount = wrap.querySelector<HTMLSpanElement>('[data-count="ai"]');
-  const pausedTag = wrap.querySelector<HTMLButtonElement>('.bw-paused-tag');
-
-  const normalActive = enabled && activeView === 'normal' ? 'true' : 'false';
-  const aiActive = enabled && activeView === 'ai' ? 'true' : 'false';
-
-  if (normalBtn && normalBtn.dataset.active !== normalActive) {
-    normalBtn.dataset.active = normalActive;
-    normalBtn.setAttribute('aria-selected', normalActive);
-  }
-  if (aiBtn && aiBtn.dataset.active !== aiActive) {
-    aiBtn.dataset.active = aiActive;
-    aiBtn.setAttribute('aria-selected', aiActive);
-  }
-  const normalStr = String(stats.normalThreads);
-  const aiStr = String(stats.aiThreads);
-  if (normalCount && normalCount.textContent !== normalStr) normalCount.textContent = normalStr;
-  if (aiCount && aiCount.textContent !== aiStr) aiCount.textContent = aiStr;
-  if (pausedTag && pausedTag.hidden !== enabled) pausedTag.hidden = enabled;
-
   const feedHost = commentsShadow.querySelector('#contents') ?? commentsShadow;
   let banner = commentsShadow.querySelector<HTMLDivElement>('.bw-empty-banner');
   if (!banner) {
@@ -373,31 +415,28 @@ function ensureSwitchUI(
     feedHost.prepend(banner);
   }
 
-  const total = stats.normalThreads + stats.aiThreads;
-  let bannerText = '';
-  if (enabled && total > 0) {
-    if (activeView === 'ai' && stats.aiThreads === 0) {
-      bannerText = `当前已加载的 ${total} 条主评论中，暂无已标记的 AI 账号（可向下滚动加载更多，或切回「未标记」）`;
-    } else if (activeView === 'normal' && stats.normalThreads === 0) {
-      bannerText = `当前已加载的 ${total} 条主评论均已标记为 AI 账号，可切换至「AI 账号」查看`;
-    }
-  }
+  const refs: SwitchRefs = {
+    wrap,
+    normalBtn: wrap.querySelector<HTMLButtonElement>('.bw-seg-btn[data-view="normal"]')!,
+    aiBtn: wrap.querySelector<HTMLButtonElement>('.bw-seg-btn[data-view="ai"]')!,
+    normalCount: wrap.querySelector<HTMLSpanElement>('[data-count="normal"]')!,
+    aiCount: wrap.querySelector<HTMLSpanElement>('[data-count="ai"]')!,
+    pausedTag: wrap.querySelector<HTMLButtonElement>('.bw-paused-tag')!,
+    banner,
+  };
 
-  const nextVisible = bannerText ? 'true' : 'false';
-  if (banner.dataset.visible !== nextVisible) banner.dataset.visible = nextVisible;
-  if (banner.textContent !== bannerText) banner.textContent = bannerText;
+  switchRefsMap.set(biliComments, refs);
+  updateSwitchRefs(refs, stats, activeView, enabled);
 }
 
 export class BiliCommentScanner {
-  private observedRoots = new WeakSet<Node>();
+  private observedNodes = new WeakSet<Node>();
+  private headerClickBound = new WeakSet<Node>();
+  private bodyObserver: MutationObserver | null = null;
   private knownHosts = new Set<HTMLElement>();
   private authorCache = new WeakMap<HTMLElement, CommentAuthor>();
-  private dirtyComments = new WeakSet<HTMLElement>();
   private dirtyThreads = new WeakSet<HTMLElement>();
-  private threadCache = new WeakMap<
-    HTMLElement,
-    { version: number; role: 'ai' | 'normal'; resolved: boolean }
-  >();
+  private threadCache = new WeakMap<HTMLElement, CachedThreadState>();
   private hostStatsCache = new WeakMap<HTMLElement, { normalThreads: number; aiThreads: number }>();
   private dataVersion = 1;
   private blacklist: BlacklistMap = {};
@@ -430,7 +469,7 @@ export class BiliCommentScanner {
     this.settings = settings;
     this.activeView = settings.defaultView;
 
-    this.observeBodyForHosts();
+    this.ensureBodyObserver();
 
     for (const tag of [
       'bili-comments',
@@ -439,8 +478,6 @@ export class BiliCommentScanner {
       'bili-comment-renderer',
       'bili-comment-replies-renderer',
       'bili-comment-reply-renderer',
-      'bili-comment-user-info',
-      'bili-comment-action-buttons-renderer',
     ]) {
       void customElements.whenDefined(tag).then(() => {
         this.scheduleRefresh();
@@ -457,6 +494,97 @@ export class BiliCommentScanner {
     this.refreshNow();
   }
 
+  public applySingleAccountUpdate(mid: string, blacklist: BlacklistMap): void {
+    this.blacklist = blacklist;
+
+    for (const host of this.knownHosts) {
+      if (!host.isConnected) continue;
+      const shadow = host.shadowRoot;
+      const inShadowCssScope = Boolean(shadow);
+      const threads = shadow
+        ? shadow.querySelectorAll<HTMLElement>('bili-comment-thread-renderer')
+        : host.querySelectorAll<HTMLElement>('bili-comment-thread-renderer');
+
+      let normalThreads = 0;
+      let aiThreads = 0;
+
+      for (const thread of threads) {
+        const state = this.threadCache.get(thread);
+        if (!state || !state.resolved) {
+          this.dirtyThreads.add(thread);
+          this.scheduleRefresh();
+          continue;
+        }
+
+        let role = state.role;
+        if (state.opMid === mid) {
+          const entry = this.blacklist[mid];
+          const isAi = Boolean(entry);
+          role = isAi ? 'ai' : 'normal';
+          state.role = role;
+          this.applyThreadVisibility(thread, role, inShadowCssScope);
+
+          const opAuthor = this.authorCache.get(state.opComment);
+          if (opAuthor) {
+            updateUserInfoBadge(
+              state.opComment,
+              isAi,
+              entry?.reason,
+              false,
+              this.settings.showSubCommentBadge,
+            );
+            updateCommentActionButton(
+              state.opComment,
+              opAuthor,
+              isAi,
+              entry?.reason,
+              this.callbacks.onToggleAccount,
+            );
+          }
+        }
+
+        if (role === 'ai') {
+          aiThreads++;
+        } else {
+          normalThreads++;
+        }
+
+        for (const replyEl of state.replyEls) {
+          const replyAuthor = this.authorCache.get(replyEl);
+          if (replyAuthor?.mid === mid) {
+            const replyEntry = this.blacklist[mid];
+            const isReplyAi = Boolean(replyEntry);
+            updateUserInfoBadge(
+              replyEl,
+              isReplyAi,
+              replyEntry?.reason,
+              true,
+              this.settings.showSubCommentBadge,
+            );
+            updateCommentActionButton(
+              replyEl,
+              replyAuthor,
+              isReplyAi,
+              replyEntry?.reason,
+              this.callbacks.onToggleAccount,
+            );
+          }
+        }
+      }
+
+      this.hostStatsCache.set(host, { normalThreads, aiThreads });
+      ensureSwitchUI(
+        host,
+        { normalThreads, aiThreads },
+        this.activeView,
+        this.settings.enabled,
+        this.callbacks,
+      );
+    }
+
+    this.recomputeLastStats();
+  }
+
   public setActiveView(view: CommentViewMode): void {
     if (this.activeView === view) return;
     this.activeView = view;
@@ -467,7 +595,7 @@ export class BiliCommentScanner {
       url: location.href,
     };
 
-    // Fast O(1) view switch: flip `data-bw-view` on host + update switch/banner only
+    // Fast O(1) view switch: flip `data-bw-view` on host + update cached switch refs only
     for (const host of this.knownHosts) {
       if (!host.isConnected) continue;
       const enabledStr = String(this.settings.enabled);
@@ -489,6 +617,13 @@ export class BiliCommentScanner {
     }
   }
 
+  public invalidateAllAndRefresh(): void {
+    this.authorCache = new WeakMap<HTMLElement, CommentAuthor>();
+    this.threadCache = new WeakMap<HTMLElement, CachedThreadState>();
+    this.dataVersion++;
+    this.refreshNow();
+  }
+
   public getStats(): PageStats {
     return {
       ...this.lastStats,
@@ -506,61 +641,60 @@ export class BiliCommentScanner {
 
   public scheduleRefresh(): void {
     if (this.refreshTimer !== null) return;
-    // Coalesce rapid DOM batches into ~80ms windows to keep scrolling smooth
     this.refreshTimer = window.setTimeout(() => {
       this.refreshTimer = null;
       this.refreshAll();
     }, 80);
   }
 
-  private observeBodyForHosts(): void {
+  private ensureBodyObserver(): void {
+    if (this.bodyObserver || this.knownHosts.size > 0) return;
     const target = document.body ?? document.documentElement;
-    if (this.observedRoots.has(target)) return;
-    this.observedRoots.add(target);
 
-    const observer = new MutationObserver((mutations) => {
-      let shouldScanHosts = false;
+    this.bodyObserver = new MutationObserver((mutations) => {
+      let foundCandidate = false;
       for (const m of mutations) {
         if (m.type !== 'childList' || m.addedNodes.length === 0) continue;
-        // Ignore player, danmaku, and our own UI
-        if (m.target instanceof Element) {
-          if (
-            m.target.id === 'blackwall-toast-host' ||
-            m.target.closest('#bilibili-player, .bpx-player-container, #danmaku')
-          ) {
-            continue;
-          }
-        }
         for (const node of m.addedNodes) {
           if (!(node instanceof HTMLElement) || isBlackwallNode(node)) continue;
           const tag = node.tagName.toLowerCase();
           if (tag === 'bili-comments' || tag.includes('-')) {
-            shouldScanHosts = true;
+            foundCandidate = true;
             break;
           }
           if (node.querySelector?.('bili-comments')) {
-            shouldScanHosts = true;
+            foundCandidate = true;
             break;
           }
         }
-        if (shouldScanHosts) break;
+        if (foundCandidate) break;
       }
-      if (shouldScanHosts) {
+      if (foundCandidate) {
         this.discoverCommentsHosts();
+        if (this.knownHosts.size > 0) {
+          this.disconnectBodyObserver();
+        }
         this.scheduleRefresh();
       }
     });
 
-    observer.observe(target, { childList: true, subtree: true });
+    this.bodyObserver.observe(target, { childList: true, subtree: true });
   }
 
-  private observeShadowRoot(
-    root: ShadowRoot,
-    commentElToInvalidate?: HTMLElement,
+  private disconnectBodyObserver(): void {
+    if (this.bodyObserver) {
+      this.bodyObserver.disconnect();
+      this.bodyObserver = null;
+    }
+  }
+
+  private observeListContainer(
+    container: Node,
+    subtree: boolean,
     threadToInvalidate?: HTMLElement,
   ): void {
-    if (this.observedRoots.has(root)) return;
-    this.observedRoots.add(root);
+    if (this.observedNodes.has(container)) return;
+    this.observedNodes.add(container);
 
     const observer = new MutationObserver((mutations) => {
       let relevant = false;
@@ -584,16 +718,26 @@ export class BiliCommentScanner {
       }
 
       if (!relevant) return;
-      if (commentElToInvalidate) {
-        this.dirtyComments.add(commentElToInvalidate);
-      }
       if (threadToInvalidate) {
         this.dirtyThreads.add(threadToInvalidate);
       }
       this.scheduleRefresh();
     });
 
-    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(container, { childList: true, subtree });
+  }
+
+  private attachHeaderSortListener(headerShadow: ShadowRoot): void {
+    if (this.headerClickBound.has(headerShadow)) return;
+    this.headerClickBound.add(headerShadow);
+
+    headerShadow.addEventListener('click', (e) => {
+      const target = e.target;
+      if (target instanceof Element && target.closest('.bw-switch-wrap')) return;
+      // If user clicks sort tabs (最热 / 最新), schedule cache refresh after new list renders
+      window.setTimeout(() => this.invalidateAllAndRefresh(), 350);
+      window.setTimeout(() => this.refreshNow(), 900);
+    });
   }
 
   private discoverCommentsHosts(): void {
@@ -603,13 +747,11 @@ export class BiliCommentScanner {
       }
     }
 
-    // Fast path: direct light-DOM query (O(1) tag index)
     const directHosts = document.querySelectorAll<HTMLElement>('bili-comments');
     for (const h of directHosts) {
       this.knownHosts.add(h);
     }
 
-    // Nested Shadow DOM fallback only if no direct host found (e.g. t.bilibili.com / opus)
     if (this.knownHosts.size === 0) {
       const customContainers = document.querySelectorAll<HTMLElement>(
         'bili-dyn-item, opus-detail, bili-opus-detail, bili-dyn-detail, .opus-detail',
@@ -617,6 +759,12 @@ export class BiliCommentScanner {
       for (const container of customContainers) {
         this.searchShadowForComments(container, 0);
       }
+    }
+
+    if (this.knownHosts.size > 0) {
+      this.disconnectBodyObserver();
+    } else {
+      this.ensureBodyObserver();
     }
   }
 
@@ -640,10 +788,9 @@ export class BiliCommentScanner {
 
   private getAuthorCached(commentEl: HTMLElement, isSubComment: boolean): CommentAuthor | null {
     const cached = this.authorCache.get(commentEl);
-    if (cached && !this.dirtyComments.has(commentEl)) {
+    if (cached) {
       return cached;
     }
-    this.dirtyComments.delete(commentEl);
     const extracted = extractAuthorFromComment(commentEl, isSubComment);
     if (extracted) {
       this.authorCache.set(commentEl, extracted);
@@ -660,7 +807,6 @@ export class BiliCommentScanner {
       thread.setAttribute('data-bw-thread-role', role);
     }
     if (inShadowCssScope) {
-      // Visibility is controlled atomically by COMMENTS_SHADOW_CSS via host `data-bw-view`
       if (thread.hidden) thread.hidden = false;
       if (thread.style.display) thread.style.removeProperty('display');
       return;
@@ -677,6 +823,27 @@ export class BiliCommentScanner {
     } else if (thread.style.display) {
       thread.style.removeProperty('display');
     }
+  }
+
+  private recomputeLastStats(): void {
+    let totalNormal = 0;
+    let totalAi = 0;
+    for (const host of this.knownHosts) {
+      if (!host.isConnected) continue;
+      const stats = this.hostStatsCache.get(host);
+      if (stats) {
+        totalNormal += stats.normalThreads;
+        totalAi += stats.aiThreads;
+      }
+    }
+    this.lastStats = {
+      totalThreads: totalNormal + totalAi,
+      normalThreads: totalNormal,
+      aiThreads: totalAi,
+      activeView: this.activeView,
+      enabled: this.settings.enabled,
+      url: location.href,
+    };
   }
 
   private refreshAll(): void {
@@ -697,10 +864,17 @@ export class BiliCommentScanner {
       if (!host.isConnected) continue;
 
       if (host.shadowRoot) {
-        this.observeShadowRoot(host.shadowRoot);
+        const feedEl = host.shadowRoot.querySelector('#feed');
+        if (feedEl) {
+          // Shallow observer on `#feed` only fires when threads are added/removed
+          this.observeListContainer(feedEl, false);
+        } else {
+          this.observeListContainer(host.shadowRoot, true);
+        }
+
         const header = host.shadowRoot.querySelector<HTMLElement>('bili-comments-header-renderer');
         if (header?.shadowRoot) {
-          this.observeShadowRoot(header.shadowRoot);
+          this.attachHeaderSortListener(header.shadowRoot);
         }
       }
 
@@ -719,8 +893,7 @@ export class BiliCommentScanner {
       url: location.href,
     };
 
-    // Bounded one-shot retry only when unresolved nodes exist (no perpetual polling!)
-    if (unresolvedCount > 0 && this.retryAttempts < 3) {
+    if (unresolvedCount > 0 && this.retryAttempts < 4) {
       if (this.retryTimer === null) {
         this.retryAttempts++;
         this.retryTimer = window.setTimeout(() => {
@@ -746,8 +919,8 @@ export class BiliCommentScanner {
 
     const shadow = host.shadowRoot;
     const threads = shadow
-      ? Array.from(shadow.querySelectorAll<HTMLElement>('bili-comment-thread-renderer'))
-      : Array.from(host.querySelectorAll<HTMLElement>('bili-comment-thread-renderer'));
+      ? shadow.querySelectorAll<HTMLElement>('bili-comment-thread-renderer')
+      : host.querySelectorAll<HTMLElement>('bili-comment-thread-renderer');
 
     if (!shadow && threads.length === 0) {
       return { normalThreads: 0, aiThreads: 0, unresolved: 0 };
@@ -756,14 +929,9 @@ export class BiliCommentScanner {
     let normalThreads = 0;
     let aiThreads = 0;
     let unresolved = 0;
-
     const inShadowCssScope = Boolean(shadow);
 
     for (const thread of threads) {
-      if (thread.shadowRoot) {
-        this.observeShadowRoot(thread.shadowRoot, undefined, thread);
-      }
-
       const cachedThread = this.threadCache.get(thread);
       if (
         cachedThread &&
@@ -789,7 +957,6 @@ export class BiliCommentScanner {
         continue;
       }
 
-      this.observeCommentNode(opComment, thread);
       const opAuthor = this.getAuthorCached(opComment, false);
 
       let threadRole: 'ai' | 'normal' = 'normal';
@@ -800,7 +967,6 @@ export class BiliCommentScanner {
         const entry = this.blacklist[opAuthor.mid];
         const isOpAi = Boolean(entry);
         threadRole = isOpAi ? 'ai' : 'normal';
-        // Core rule: sub-comments follow thread OP's mark
         this.applyThreadVisibility(thread, threadRole, inShadowCssScope);
         if (isOpAi) {
           aiThreads++;
@@ -833,17 +999,17 @@ export class BiliCommentScanner {
         thread.querySelector<HTMLElement>('bili-comment-replies-renderer');
 
       let replyUnresolved = false;
+      const replyEls: HTMLElement[] = [];
+
       if (repliesRenderer) {
         const replyScope = repliesRenderer.shadowRoot ?? repliesRenderer;
         if (repliesRenderer.shadowRoot) {
-          this.observeShadowRoot(repliesRenderer.shadowRoot, undefined, thread);
+          this.observeListContainer(repliesRenderer.shadowRoot, true, thread);
         }
 
-        const replyNodes = Array.from(
-          replyScope.querySelectorAll<HTMLElement>('bili-comment-reply-renderer'),
-        );
+        const replyNodes = replyScope.querySelectorAll<HTMLElement>('bili-comment-reply-renderer');
         for (const replyEl of replyNodes) {
-          this.observeCommentNode(replyEl, thread);
+          replyEls.push(replyEl);
           const replyAuthor = this.getAuthorCached(replyEl, true);
           if (!replyAuthor) {
             unresolved++;
@@ -872,8 +1038,11 @@ export class BiliCommentScanner {
 
       this.threadCache.set(thread, {
         version: this.dataVersion,
+        opComment,
+        opMid: opAuthor?.mid ?? null,
         role: threadRole,
         resolved: threadResolved && !replyUnresolved,
+        replyEls,
       });
     }
 
@@ -888,21 +1057,5 @@ export class BiliCommentScanner {
     );
 
     return { normalThreads, aiThreads, unresolved };
-  }
-
-  private observeCommentNode(commentEl: HTMLElement, threadEl?: HTMLElement): void {
-    const shadow = commentEl.shadowRoot;
-    if (!shadow) return;
-    this.observeShadowRoot(shadow, commentEl, threadEl);
-
-    const userInfo = shadow.querySelector<HTMLElement>('bili-comment-user-info');
-    if (userInfo?.shadowRoot) {
-      this.observeShadowRoot(userInfo.shadowRoot, commentEl, threadEl);
-    }
-
-    const actionBar = shadow.querySelector<HTMLElement>('bili-comment-action-buttons-renderer');
-    if (actionBar?.shadowRoot) {
-      this.observeShadowRoot(actionBar.shadowRoot, commentEl, threadEl);
-    }
   }
 }
