@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Blackwall · 黑名单管理</title>
+    <link rel="stylesheet" href="/src/options/style.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <div class="title-wrap">
+          <span class="brand-bar"></span>
+          <div>
+            <h1>Blackwall 黑名单管理</h1>
+            <p class="desc">仅本地保存，不发送任何额外请求。在 B 站评论区可通过开关随时切回查看被标记账号。</p>
+          </div>
+        </div>
+        <div class="stats-pill">
+          已标记 <strong id="total-count">0</strong> 个账号
+        </div>
+      </header>
+
+      <section class="panel toolbar">
+        <input id="search-input" type="search" class="search" placeholder="搜索 UID / 昵称 / 备注..." />
+        <div class="toolbar-actions">
+          <button id="export-btn" type="button" class="btn">导出 JSON</button>
+          <button id="import-merge-btn" type="button" class="btn btn-primary">合并导入 JSON</button>
+          <button id="import-overwrite-btn" type="button" class="btn">覆盖导入</button>
+          <button id="clear-btn" type="button" class="btn btn-danger">清空全部</button>
+          <input id="import-file" type="file" accept=".json,application/json" hidden />
+        </div>
+      </section>
+
+      <div id="status-banner" class="banner" hidden></div>
+
+      <section class="panel">
+        <form id="add-form" class="add-form">
+          <input id="add-mid" type="text" inputmode="numeric" placeholder="UID（纯数字，必填）" required />
+          <input id="add-uname" type="text" placeholder="昵称（可选）" />
+          <input id="add-reason" type="text" placeholder="备注（可选，如：AI自动总结号）" />
+          <button type="submit" class="btn btn-primary">手动添加</button>
+        </form>
+      </section>
+
+      <section class="panel table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>UID</th>
+              <th>昵称快照</th>
+              <th>备注（失去焦点自动保存）</th>
+              <th>来源</th>
+              <th>标注时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="blacklist-tbody"></tbody>
+        </table>
+        <div id="empty-state" class="empty-state" hidden>
+          暂无匹配的黑名单账号。你可以在 B 站评论区点击「标为 AI」，或在此处手动添加 / 导入 JSON。
+        </div>
+        <div id="load-more-wrap" class="load-more-wrap" hidden>
+          <button id="load-more-btn" type="button" class="btn">显示更多</button>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/options/main.ts"></script>
+  </body>
+</html>

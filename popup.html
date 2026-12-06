@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Blackwall · B站评论AI分流</title>
+    <link rel="stylesheet" href="/src/popup/style.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <div>
+            <h1>Blackwall</h1>
+            <p class="subtitle">B站评论 AI 账号分流</p>
+          </div>
+        </div>
+        <label class="switch" title="开启或暂停分流">
+          <input id="toggle-enabled" type="checkbox" />
+          <span class="slider"></span>
+        </label>
+      </header>
+
+      <section class="card">
+        <div class="card-title">偏好设置</div>
+        <div class="setting-row">
+          <span>打开页面默认视图</span>
+          <div class="seg-group" id="default-view-group">
+            <button type="button" class="seg-btn" data-view="normal">未标记</button>
+            <button type="button" class="seg-btn" data-view="ai">AI 账号</button>
+          </div>
+        </div>
+        <label class="setting-row checkbox-row">
+          <span>楼中楼命中的回复者显示 [AI] 提示</span>
+          <input id="toggle-sub-badge" type="checkbox" />
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="card-title">手动添加黑名单 UID</div>
+        <form id="quick-add-form" class="quick-form">
+          <input id="quick-mid" type="text" inputmode="numeric" placeholder="输入 B站 UID（纯数字）" required />
+          <input id="quick-reason" type="text" placeholder="备注（可选，如：AI总结号）" />
+          <button type="submit" class="btn-primary">加入</button>
+        </form>
+        <div id="quick-msg" class="feedback" hidden></div>
+      </section>
+
+      <footer class="footer">
+        <span class="total-badge">已标记 <strong id="total-count">0</strong> 个账号</span>
+        <button id="open-options" type="button" class="btn-link">管理黑名单 / 导入导出 →</button>
+      </footer>
+    </main>
+    <script type="module" src="/src/popup/main.ts"></script>
+  </body>
+</html>

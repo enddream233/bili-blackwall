@@ -1,0 +1,17 @@
+{
+  "name": "blackwall-bilibili",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension to separate marked AI accounts and unmarked accounts in Bilibili comments",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build-ext.mjs",
+    "watch": "node scripts/build-ext.mjs --watch"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
