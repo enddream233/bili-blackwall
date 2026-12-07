@@ -2,13 +2,19 @@ import type {
   BlacklistEntry,
   BlacklistExportPayload,
   BlacklistMap,
+  BlacklistSource,
   PluginSettings,
 } from '@/types';
 
 const STORAGE_KEYS = {
   BLACKLIST: 'blackwall_blacklist_v1',
+  REMOTE_BLACKLIST: 'blackwall_remote_blacklist_v1',
   SETTINGS: 'blackwall_settings_v1',
+  IGNORED_REMOTE: 'blackwall_ignored_remote_v1',
 } as const;
+
+export const DEFAULT_REMOTE_URL =
+  'https://raw.githubusercontent.com/enddream233/bili-blackwall/main/data/ai-accounts.json';
 
 let writeQueue: Promise<unknown> = Promise.resolve();
 
@@ -22,10 +28,34 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   enabled: true,
   defaultView: 'normal',
   showSubCommentBadge: true,
+  remoteEnabled: false,
+  remoteUrl: DEFAULT_REMOTE_URL,
 };
 
 function normalizeMid(mid: string | number): string {
   return String(mid ?? '').trim();
+}
+
+function splitLegacyRemote(raw: Record<string, BlacklistEntry>): {
+  local: BlacklistMap;
+  legacyRemote: BlacklistMap;
+  hasLegacy: boolean;
+} {
+  const local: BlacklistMap = {};
+  const legacyRemote: BlacklistMap = {};
+  let hasLegacy = false;
+
+  for (const [mid, entry] of Object.entries(raw)) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.source === 'remote') {
+      hasLegacy = true;
+      legacyRemote[mid] = entry;
+    } else {
+      local[mid] = entry;
+    }
+  }
+
+  return { local, legacyRemote, hasLegacy };
 }
 
 export async function getBlacklist(): Promise<BlacklistMap> {
@@ -34,18 +64,70 @@ export async function getBlacklist(): Promise<BlacklistMap> {
   if (!raw || typeof raw !== 'object') {
     return {};
   }
-  return raw as BlacklistMap;
+  const { local, legacyRemote, hasLegacy } = splitLegacyRemote(raw as Record<string, BlacklistEntry>);
+  if (hasLegacy) {
+    // Migrate legacy remote entries out of local blacklist without mixing them
+    const existingRemote = await getRemoteBlacklist();
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.BLACKLIST]: local,
+      [STORAGE_KEYS.REMOTE_BLACKLIST]: { ...legacyRemote, ...existingRemote },
+    });
+  }
+  return local;
 }
 
 export async function setBlacklist(map: BlacklistMap): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.BLACKLIST]: map });
 }
 
+export async function getRemoteBlacklist(): Promise<BlacklistMap> {
+  const result = await chrome.storage.local.get(STORAGE_KEYS.REMOTE_BLACKLIST);
+  const raw = result[STORAGE_KEYS.REMOTE_BLACKLIST];
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  return raw as BlacklistMap;
+}
+
+export async function setRemoteBlacklist(map: BlacklistMap): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.REMOTE_BLACKLIST]: map });
+}
+
+export async function getEffectiveBlacklist(): Promise<BlacklistMap> {
+  const [local, remote, settings] = await Promise.all([
+    getBlacklist(),
+    getRemoteBlacklist(),
+    getSettings(),
+  ]);
+  if (!settings.remoteEnabled) {
+    return local;
+  }
+  return {
+    ...remote,
+    ...local,
+  };
+}
+
+async function getIgnoredRemoteMids(): Promise<Set<string>> {
+  const result = await chrome.storage.local.get(STORAGE_KEYS.IGNORED_REMOTE);
+  const raw = result[STORAGE_KEYS.IGNORED_REMOTE];
+  if (!Array.isArray(raw)) {
+    return new Set();
+  }
+  return new Set(raw.map((v) => normalizeMid(v)).filter((v) => /^\d+$/.test(v)));
+}
+
+async function setIgnoredRemoteMids(mids: Set<string>): Promise<void> {
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.IGNORED_REMOTE]: Array.from(mids),
+  });
+}
+
 export async function addToBlacklist(input: {
   mid: string;
   uname?: string;
   reason?: string;
-  source?: 'manual' | 'import';
+  source?: BlacklistSource;
 }): Promise<BlacklistEntry> {
   const mid = normalizeMid(input.mid);
   if (!mid) {
@@ -53,15 +135,33 @@ export async function addToBlacklist(input: {
   }
 
   return enqueueWrite(async () => {
-    const map = await getBlacklist();
     const now = Date.now();
-    const existing = map[mid];
+    if (input.source === 'remote') {
+      const [remote, ignored] = await Promise.all([getRemoteBlacklist(), getIgnoredRemoteMids()]);
+      const existing = remote[mid];
+      const entry: BlacklistEntry = {
+        mid,
+        uname: input.uname?.trim() || existing?.uname || undefined,
+        reason: input.reason !== undefined ? input.reason.trim() || undefined : existing?.reason,
+        source: 'remote',
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      remote[mid] = entry;
+      if (ignored.delete(mid)) {
+        await setIgnoredRemoteMids(ignored);
+      }
+      await setRemoteBlacklist(remote);
+      return entry;
+    }
 
+    const map = await getBlacklist();
+    const existing = map[mid];
     const entry: BlacklistEntry = {
       mid,
       uname: input.uname?.trim() || existing?.uname || undefined,
       reason: input.reason !== undefined ? input.reason.trim() || undefined : existing?.reason,
-      source: input.source ?? existing?.source ?? 'manual',
+      source: input.source === 'import' ? 'import' : existing?.source ?? 'manual',
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -82,6 +182,54 @@ export async function removeFromBlacklist(midInput: string): Promise<boolean> {
 
     delete map[mid];
     await setBlacklist(map);
+    return true;
+  });
+}
+
+export async function removeRemoteEntry(midInput: string): Promise<boolean> {
+  const mid = normalizeMid(midInput);
+  if (!mid) return false;
+
+  return enqueueWrite(async () => {
+    const [remote, ignored] = await Promise.all([getRemoteBlacklist(), getIgnoredRemoteMids()]);
+    if (!(mid in remote)) return false;
+
+    delete remote[mid];
+    ignored.add(mid);
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.REMOTE_BLACKLIST]: remote,
+      [STORAGE_KEYS.IGNORED_REMOTE]: Array.from(ignored),
+    });
+    return true;
+  });
+}
+
+export async function unmarkEffectiveAccount(midInput: string): Promise<boolean> {
+  const mid = normalizeMid(midInput);
+  if (!mid) return false;
+
+  return enqueueWrite(async () => {
+    const [local, remote, ignored] = await Promise.all([
+      getBlacklist(),
+      getRemoteBlacklist(),
+      getIgnoredRemoteMids(),
+    ]);
+    const inLocal = mid in local;
+    const inRemote = mid in remote;
+    if (!inLocal && !inRemote) return false;
+
+    const updates: Record<string, unknown> = {};
+    if (inLocal) {
+      delete local[mid];
+      updates[STORAGE_KEYS.BLACKLIST] = local;
+    }
+    if (inRemote) {
+      delete remote[mid];
+      ignored.add(mid);
+      updates[STORAGE_KEYS.REMOTE_BLACKLIST] = remote;
+      updates[STORAGE_KEYS.IGNORED_REMOTE] = Array.from(ignored);
+    }
+    await chrome.storage.local.set(updates);
     return true;
   });
 }
@@ -250,8 +398,165 @@ export async function importBlacklist(
   });
 }
 
+export function validateRemoteUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim() || DEFAULT_REMOTE_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('云端 JSON 地址格式无效');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('仅支持 http/https 协议的云端 JSON 地址');
+  }
+  return parsed.toString();
+}
+
+export async function ensureRemoteOriginPermission(rawUrl: string): Promise<boolean> {
+  const normalized = validateRemoteUrl(rawUrl);
+  const parsed = new URL(normalized);
+  if (parsed.origin === 'https://raw.githubusercontent.com') {
+    return true;
+  }
+  if (!chrome.permissions?.contains || !chrome.permissions?.request) {
+    return true;
+  }
+  const origins = [`${parsed.origin}/*`];
+  const already = await chrome.permissions.contains({ origins });
+  if (already) return true;
+  return chrome.permissions.request({ origins });
+}
+
+export async function removeRemoteBlacklistEntries(): Promise<{
+  removed: number;
+  total: number;
+  map: BlacklistMap;
+}> {
+  return enqueueWrite(async () => {
+    // Also triggers migration if legacy remote entries remain in local storage
+    await getBlacklist();
+    const currentRemote = await getRemoteBlacklist();
+    const removed = Object.keys(currentRemote).length;
+    await setRemoteBlacklist({});
+    return {
+      removed,
+      total: 0,
+      map: {},
+    };
+  });
+}
+
+export async function syncRemoteBlacklist(urlOverride?: string): Promise<{
+  added: number;
+  updated: number;
+  removed: number;
+  skipped: number;
+  total: number;
+  remoteCount: number;
+  url: string;
+}> {
+  const settings = await getSettings();
+  const url = validateRemoteUrl(urlOverride ?? settings.remoteUrl);
+
+  try {
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} ${resp.statusText || ''}`.trim());
+    }
+    const text = await resp.text();
+    const entries = parseImportedBlacklist(text);
+    if (entries.length === 0) {
+      throw new Error('云端 JSON 未包含有效的 UID 记录');
+    }
+
+    const result = await enqueueWrite(async () => {
+      // Ensure local list stays strictly local
+      await getBlacklist();
+      const [currentRemote, ignored] = await Promise.all([
+        getRemoteBlacklist(),
+        getIgnoredRemoteMids(),
+      ]);
+      const nextRemote: BlacklistMap = {};
+      const now = Date.now();
+      let added = 0;
+      let updated = 0;
+      let removed = 0;
+      let skipped = 0;
+
+      for (const entry of entries) {
+        if (ignored.has(entry.mid)) {
+          skipped++;
+          continue;
+        }
+
+        const existing = currentRemote[entry.mid];
+        if (existing) {
+          const nextUname = entry.uname ?? existing.uname;
+          const nextReason = entry.reason ?? existing.reason;
+          if (nextUname !== existing.uname || nextReason !== existing.reason) {
+            nextRemote[entry.mid] = {
+              ...existing,
+              uname: nextUname,
+              reason: nextReason,
+              updatedAt: now,
+            };
+            updated++;
+          } else {
+            nextRemote[entry.mid] = existing;
+            skipped++;
+          }
+          continue;
+        }
+
+        nextRemote[entry.mid] = {
+          ...entry,
+          source: 'remote',
+        };
+        added++;
+      }
+
+      for (const mid of Object.keys(currentRemote)) {
+        if (!(mid in nextRemote) && !ignored.has(mid)) {
+          removed++;
+        }
+      }
+
+      await setRemoteBlacklist(nextRemote);
+      return {
+        added,
+        updated,
+        removed,
+        skipped,
+        total: Object.keys(nextRemote).length,
+      };
+    });
+
+    await updateSettings({
+      remoteUrl: url,
+      remoteLastSyncAt: Date.now(),
+      remoteLastCount: entries.length,
+      remoteLastError: undefined,
+    });
+
+    return {
+      ...result,
+      remoteCount: entries.length,
+      url,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '云端拉取失败';
+    await updateSettings({
+      remoteUrl: url,
+      remoteLastError: message,
+    });
+    throw new Error(message);
+  }
+}
+
 export function onStorageChanged(callbacks: {
   onBlacklistChange?: (map: BlacklistMap) => void;
+  onRemoteBlacklistChange?: (map: BlacklistMap) => void;
+  onEffectiveBlacklistChange?: (map: BlacklistMap) => void;
   onSettingsChange?: (settings: PluginSettings) => void;
 }): () => void {
   const listener = (
@@ -261,8 +566,23 @@ export function onStorageChanged(callbacks: {
     if (areaName !== 'local') return;
 
     if (changes[STORAGE_KEYS.BLACKLIST] && callbacks.onBlacklistChange) {
-      const next = (changes[STORAGE_KEYS.BLACKLIST].newValue as BlacklistMap | undefined) ?? {};
-      callbacks.onBlacklistChange(next);
+      const nextRaw = (changes[STORAGE_KEYS.BLACKLIST].newValue as Record<string, BlacklistEntry> | undefined) ?? {};
+      const { local } = splitLegacyRemote(nextRaw);
+      callbacks.onBlacklistChange(local);
+    }
+
+    if (changes[STORAGE_KEYS.REMOTE_BLACKLIST] && callbacks.onRemoteBlacklistChange) {
+      const next = (changes[STORAGE_KEYS.REMOTE_BLACKLIST].newValue as BlacklistMap | undefined) ?? {};
+      callbacks.onRemoteBlacklistChange(next);
+    }
+
+    if (
+      (changes[STORAGE_KEYS.BLACKLIST] || changes[STORAGE_KEYS.REMOTE_BLACKLIST]) &&
+      callbacks.onEffectiveBlacklistChange
+    ) {
+      void getEffectiveBlacklist().then((effective) => {
+        callbacks.onEffectiveBlacklistChange?.(effective);
+      });
     }
 
     if (changes[STORAGE_KEYS.SETTINGS] && callbacks.onSettingsChange) {

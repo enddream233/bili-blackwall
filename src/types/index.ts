@@ -1,10 +1,12 @@
 export type CommentViewMode = 'normal' | 'ai';
 
+export type BlacklistSource = 'manual' | 'import' | 'remote';
+
 export interface BlacklistEntry {
   mid: string;
   uname?: string;
   reason?: string;
-  source: 'manual' | 'import';
+  source: BlacklistSource;
   createdAt: number;
   updatedAt: number;
 }
@@ -15,6 +17,11 @@ export interface PluginSettings {
   enabled: boolean;
   defaultView: CommentViewMode;
   showSubCommentBadge: boolean;
+  remoteEnabled: boolean;
+  remoteUrl: string;
+  remoteLastSyncAt?: number;
+  remoteLastCount?: number;
+  remoteLastError?: string;
 }
 
 export interface PageStats {

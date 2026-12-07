@@ -38,17 +38,67 @@
       </section>
 
       <section class="card">
+        <div class="card-title">云端名单订阅</div>
+        <div class="setting-row">
+          <span>拉取云端 AI 名单（GitHub）</span>
+          <div class="remote-actions">
+            <button
+              id="sync-remote-btn"
+              type="button"
+              class="btn-refresh"
+              title="立即刷新云端名单"
+            >
+              <svg
+                class="refresh-icon"
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+              <span>刷新</span>
+            </button>
+            <label class="switch" title="开启或关闭云端共享名单拉取（默认关闭）">
+              <input id="toggle-remote" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+        <div class="remote-url-row">
+          <input
+            id="remote-url"
+            type="url"
+            class="remote-url-input"
+            value="https://raw.githubusercontent.com/enddream233/bili-blackwall/main/data/ai-accounts.json"
+            placeholder="https://raw.githubusercontent.com/enddream233/bili-blackwall/main/data/ai-accounts.json"
+            title="云端 JSON 订阅链接"
+          />
+          <button id="remote-reset-btn" type="button" class="btn-link remote-reset-btn" title="恢复默认 GitHub 链接">
+            默认
+          </button>
+        </div>
+        <div id="remote-status" class="remote-status">默认关闭 · 仅使用本地名单</div>
+      </section>
+
+      <section class="card">
         <div class="card-title">手动添加黑名单 UID</div>
         <form id="quick-add-form" class="quick-form">
-          <input id="quick-mid" type="text" inputmode="numeric" placeholder="输入 B站 UID（纯数字）" required />
-          <input id="quick-reason" type="text" placeholder="备注（可选，如：AI总结号）" />
+          <input id="quick-mid" type="text" inputmode="numeric" placeholder="输入 B站 UID" required />
+          <input id="quick-reason" type="text" placeholder="备注" />
           <button type="submit" class="btn-primary">加入</button>
         </form>
         <div id="quick-msg" class="feedback" hidden></div>
       </section>
 
       <footer class="footer">
-        <span class="total-badge">已标记 <strong id="total-count">0</strong> 个账号</span>
+        <span class="total-badge">本地 <strong id="total-count">0</strong> · 云端 <strong id="remote-count">0</strong></span>
         <button id="open-options" type="button" class="btn-link">管理黑名单 / 导入导出 →</button>
       </footer>
     </main>

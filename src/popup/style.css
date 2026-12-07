@@ -256,3 +256,94 @@ h1 {
 .switch input:checked + .slider::before {
   transform: translateX(16px);
 }
+
+.remote-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-refresh:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-refresh:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-refresh.loading .refresh-icon {
+  animation: blackwall-spin 0.8s linear infinite;
+}
+
+@keyframes blackwall-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.remote-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-url-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+}
+
+.remote-url-input:focus {
+  border-color: var(--accent);
+}
+
+.remote-url-input:disabled {
+  opacity: 0.6;
+}
+
+.remote-reset-btn {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.remote-reset-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.remote-status {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.remote-status[data-error="true"] {
+  color: var(--danger);
+}

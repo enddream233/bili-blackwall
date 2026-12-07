@@ -17,17 +17,44 @@
           </div>
         </div>
         <div class="stats-pill">
-          已标记 <strong id="total-count">0</strong> 个账号
+          本地 <strong id="total-count">0</strong> · 云端 <strong id="remote-count">0</strong>
         </div>
       </header>
 
+      <section class="panel remote-panel">
+        <div class="remote-header">
+          <div>
+            <div class="remote-title">云端 JSON 名单订阅</div>
+            <div id="remote-status" class="remote-status">默认关闭 · 开启后将从云端拉取共享名单，不会覆盖手动标记</div>
+          </div>
+          <label class="switch" title="开启或关闭云端共享名单拉取（默认关闭）">
+            <input id="remote-enabled" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="remote-controls">
+          <input
+            id="remote-url"
+            type="url"
+            class="remote-url-input"
+            placeholder="https://raw.githubusercontent.com/enddream233/bili-blackwall/main/data/ai-accounts.json"
+          />
+          <button id="remote-sync-btn" type="button" class="btn btn-primary">立即刷新</button>
+          <button id="remote-reset-btn" type="button" class="btn">恢复默认地址</button>
+        </div>
+      </section>
+
       <section class="panel toolbar">
+        <div class="tab-group" id="list-tabs">
+          <button id="tab-local" type="button" class="tab-btn" data-tab="local" data-active="true">本地名单</button>
+          <button id="tab-remote" type="button" class="tab-btn" data-tab="remote" data-active="false">云端名单</button>
+        </div>
         <input id="search-input" type="search" class="search" placeholder="搜索 UID / 昵称 / 备注..." />
         <div class="toolbar-actions">
-          <button id="export-btn" type="button" class="btn">导出 JSON</button>
-          <button id="import-merge-btn" type="button" class="btn btn-primary">合并导入 JSON</button>
-          <button id="import-overwrite-btn" type="button" class="btn">覆盖导入</button>
-          <button id="clear-btn" type="button" class="btn btn-danger">清空全部</button>
+          <button id="export-btn" type="button" class="btn">导出本地 JSON</button>
+          <button id="import-merge-btn" type="button" class="btn btn-primary">合并导入本地</button>
+          <button id="import-overwrite-btn" type="button" class="btn">覆盖导入本地</button>
+          <button id="clear-btn" type="button" class="btn btn-danger">清空本地</button>
           <input id="import-file" type="file" accept=".json,application/json" hidden />
         </div>
       </section>
@@ -39,7 +66,7 @@
           <input id="add-mid" type="text" inputmode="numeric" placeholder="UID（纯数字，必填）" required />
           <input id="add-uname" type="text" placeholder="昵称（可选）" />
           <input id="add-reason" type="text" placeholder="备注（可选，如：AI自动总结号）" />
-          <button type="submit" class="btn btn-primary">手动添加</button>
+          <button type="submit" class="btn btn-primary">添加到本地</button>
         </form>
       </section>
 

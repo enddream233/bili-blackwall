@@ -1,10 +1,11 @@
 import type { RuntimeRequest, RuntimeResponse } from '@/shared/messages';
 import {
   addToBlacklist,
-  getBlacklist,
+  getEffectiveBlacklist,
   getSettings,
   onStorageChanged,
   removeFromBlacklist,
+  unmarkEffectiveAccount,
   updateBlacklistReason,
   updateSettings,
 } from '@/shared/storage';
@@ -13,7 +14,7 @@ import { BiliCommentScanner, type CommentAuthor } from './bili-dom';
 import { showActionToast } from './toast';
 
 async function bootstrap(): Promise<void> {
-  let blacklist: BlacklistMap = await getBlacklist();
+  let blacklist: BlacklistMap = await getEffectiveBlacklist();
   let settings: PluginSettings = await getSettings();
   let skipNextStorageSync = 0;
 
@@ -47,7 +48,7 @@ async function bootstrap(): Promise<void> {
       scanner.applySingleAccountUpdate(author.mid, blacklist);
 
       skipNextStorageSync++;
-      const removed = await removeFromBlacklist(author.mid);
+      const removed = await unmarkEffectiveAccount(author.mid);
       if (!removed && skipNextStorageSync > 0) {
         skipNextStorageSync--;
       }
@@ -118,7 +119,7 @@ async function bootstrap(): Promise<void> {
   scanner.init(blacklist, settings);
 
   onStorageChanged({
-    onBlacklistChange: (nextBlacklist) => {
+    onEffectiveBlacklistChange: (nextBlacklist) => {
       blacklist = nextBlacklist;
       if (skipNextStorageSync > 0) {
         skipNextStorageSync--;
@@ -128,9 +129,17 @@ async function bootstrap(): Promise<void> {
     },
     onSettingsChange: (nextSettings) => {
       const prevEnabled = settings.enabled;
+      const prevRemoteEnabled = settings.remoteEnabled;
       settings = nextSettings;
       if (!prevEnabled && nextSettings.enabled) {
         scanner.setActiveView(nextSettings.defaultView);
+      }
+      if (prevRemoteEnabled !== nextSettings.remoteEnabled) {
+        void getEffectiveBlacklist().then((effective) => {
+          blacklist = effective;
+          scanner.setData(blacklist, settings);
+        });
+        return;
       }
       scanner.setData(blacklist, settings);
     },

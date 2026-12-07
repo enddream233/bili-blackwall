@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from '@/shared/storage';
 import type { BlacklistMap, CommentViewMode, PageStats, PluginSettings } from '@/types';
 import { ACTION_BAR_CSS, COMMENTS_SHADOW_CSS, USER_INFO_CSS } from './styles';
 
@@ -440,11 +441,7 @@ export class BiliCommentScanner {
   private hostStatsCache = new WeakMap<HTMLElement, { normalThreads: number; aiThreads: number }>();
   private dataVersion = 1;
   private blacklist: BlacklistMap = {};
-  private settings: PluginSettings = {
-    enabled: true,
-    defaultView: 'normal',
-    showSubCommentBadge: true,
-  };
+  private settings: PluginSettings = { ...DEFAULT_SETTINGS };
   private activeView: CommentViewMode = 'normal';
   private refreshTimer: number | null = null;
   private retryTimer: number | null = null;
